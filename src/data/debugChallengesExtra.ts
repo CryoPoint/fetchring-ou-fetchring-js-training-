@@ -1,0 +1,587 @@
+import { DebugChallenge } from '../types/training';
+
+export const DEBUG_CHALLENGES_EXTRA: DebugChallenge[] = [
+  {
+    id: 'dbg-17-clone-after-read',
+    number: 17,
+    title: 'Response.clone() appelé après res.json()',
+    category: 'Fetch · Streams & Clone',
+    context:
+      'On veut parser le JSON puis cloner la réponse pour le cache ou le log brut. Une erreur se produit systématiquement à la ligne du clone.',
+    codeLines: [
+      'async function fetchAndLog(url) {',
+      '  const res = await fetch(url);',
+      '  if (!res.ok) throw new Error(`HTTP ${res.status}`);',
+      '  const data = await res.json();',
+      '  const copy = res.clone();',
+      '  return { data, raw: await copy.text() };',
+      '}',
+    ],
+    symptomQuestion:
+      'Quelle erreur retourne l’exécution de `res.clone()` après `await res.json()` ?',
+    symptomOptions: [
+      'TypeError: Response body is already used (impossible de cloner un flux déjà consommé).',
+      'SyntaxError: Unexpected token in JSON.',
+      'AbortError: Stream closed.',
+      'Aucune erreur, copy contient la même réponse.',
+    ],
+    correctSymptomIndex: 0,
+    buggyLineIndex: 4,
+    fixOptions: [
+      '  // Appeler const copy = res.clone() AVANT await res.json()',
+      '  const copy = structuredClone(res);',
+      '  res.bodyUsed = false;',
+      '  const copy = new Response(data);',
+    ],
+    correctFixIndex: 0,
+    coachTip:
+      'Un flux `ReadableStream` de `Response` est à lecture unique. Vous devez toujours appeler `res.clone()` AVANT d’appeler `res.json()`, `res.text()`, `res.blob()` ou `res.arrayBuffer()`.',
+    xp: 50,
+  },
+  {
+    id: 'dbg-18-urlsearchparams-raw',
+    number: 18,
+    title: 'Query string concaténée sans encodage',
+    category: 'Fetch · URLSearchParams',
+    context:
+      'Un utilisateur tape "C++ & Fetch #1" dans la barre de recherche. Le backend reçoit `q = "C++ "` et interprète `& Fetch` comme un autre paramètre.',
+    codeLines: [
+      'async function searchTopics(q, page = 1) {',
+      '  const url = `https://api.example.com/search?q=${q}&page=${page}`;',
+      '  const res = await fetch(url);',
+      '  return res.json();',
+      '}',
+    ],
+    symptomQuestion:
+      'Que produit la concaténation brute quand `q` vaut `"C++ & Fetch #1"` ?',
+    symptomOptions: [
+      'Le navigateur encode automatiquement les backticks.',
+      'Le caractère `&` et `#` cassent l’URL : `#1` devient un fragment client jamais envoyé au serveur.',
+      'fetch() refuse d’envoyer une URL contenant un espace et lève AbortError.',
+      'page devient undefined.',
+    ],
+    correctSymptomIndex: 1,
+    buggyLineIndex: 1,
+    fixOptions: [
+      '  const url = `https://api.example.com/search?${new URLSearchParams({ q, page: String(page) })}`;',
+      '  const url = encodeURI(`https://api.example.com/search?q=${q}&page=${page}`);',
+      '  const url = JSON.stringify({ q, page });',
+      '  const url = `https://api.example.com/search/${q}/${page}`;',
+    ],
+    correctFixIndex: 0,
+    coachTip:
+      '`URLSearchParams` (ou `encodeURIComponent`) encode automatiquement `&`, `=`, `#`, `+` et les espaces. `encodeURI()` ne suffit pas car il laisse passer `&` et `#` !',
+    xp: 45,
+  },
+  {
+    id: 'dbg-19-pagination-math-floor',
+    number: 19,
+    title: 'Calcul totalPages avec Math.floor() au lieu de Math.ceil()',
+    category: 'Pagination · Calculs',
+    context:
+      'L’API renvoie `total = 23` éléments avec `limit = 10` par page. L’utilisateur ne peut jamais accéder aux 3 derniers articles.',
+    codeLines: [
+      'function getPaginationMeta(totalItems, page, limit = 10) {',
+      '  const totalPages = Math.floor(totalItems / limit);',
+      '  const hasNext = page < totalPages;',
+      '  return { totalPages, hasNext };',
+      '}',
+    ],
+    symptomQuestion:
+      'Que retourne `getPaginationMeta(23, 2, 10)` avec ce calcul ?',
+    symptomOptions: [
+      '{ totalPages: 3, hasNext: true }.',
+      '{ totalPages: 2, hasNext: false } : la page 3 contenant les 3 derniers items est coupée.',
+      '{ totalPages: 2.3, hasNext: true }.',
+      'RangeError: Division by limit.',
+    ],
+    correctSymptomIndex: 1,
+    buggyLineIndex: 1,
+    fixOptions: [
+      '  const totalPages = Math.max(1, Math.ceil(totalItems / limit));',
+      '  const totalPages = Math.round(totalItems / limit);',
+      '  const totalPages = (totalItems / limit) | 0;',
+      '  const totalPages = totalItems % limit;',
+    ],
+    correctFixIndex: 0,
+    coachTip:
+      'Le nombre total de pages s’arrondit toujours à l’entier supérieur via `Math.ceil(totalItems / limit)` (avec un plancher à 1 via `Math.max(1, ...)` si la liste est vide).',
+    xp: 45,
+  },
+  {
+    id: 'dbg-20-pagination-offset',
+    number: 20,
+    title: 'Calcul offset erroné (page * limit)',
+    category: 'Pagination · Calculs',
+    context:
+      'À l’ouverture sur la page 1 (`page = 1, limit = 10`), les 10 premiers résultats de la base sont sautés et la page affiche les éléments 11 à 20.',
+    codeLines: [
+      'async function fetchPage(page = 1, limit = 10) {',
+      '  const offset = page * limit;',
+      '  const res = await fetch(`/api/items?offset=${offset}&limit=${limit}`);',
+      '  return res.json();',
+      '}',
+    ],
+    symptomQuestion:
+      'Pourquoi la page 1 saute-t-elle les 10 premiers enregistrements ?',
+    symptomOptions: [
+      'Parce que pour page = 1 et limit = 10, `page * limit` donne `offset = 10` au lieu de `0`.',
+      'Parce que URLSearchParams démarre à l’index 1.',
+      'Parce que limit = 10 exclut l’index 0 côté Fetch.',
+      'Parce que fetchPage() doit commencer à page = -1.',
+    ],
+    correctSymptomIndex: 0,
+    buggyLineIndex: 1,
+    fixOptions: [
+      '  const offset = (Math.max(1, page) - 1) * limit;',
+      '  const offset = page + limit;',
+      '  const offset = Math.ceil(page / limit);',
+      '  const offset = page * limit + 1;',
+    ],
+    correctFixIndex: 0,
+    coachTip:
+      'Formule universelle d’offset base 1 : `offset = (page - 1) * limit`. Page 1 → offset 0, Page 2 → offset 10, Page 3 → offset 20.',
+    xp: 45,
+  },
+  {
+    id: 'dbg-21-timeouterror-name',
+    number: 21,
+    title: 'TimeoutError confondu avec AbortError',
+    category: 'Annulation · TimeoutError',
+    context:
+      'Quand `AbortSignal.timeout(3000)` expire sur une API très lente, le bloc `catch` reste muet au lieu d’afficher "Délai dépassé".',
+    codeLines: [
+      'try {',
+      '  const res = await fetch("/api/slow", { signal: AbortSignal.timeout(3000) });',
+      '  render(await res.json());',
+      '} catch (err) {',
+      '  if (err.name === "AbortError") return;',
+      '  if (err.name === "AbortError") showTimeoutToast();',
+      '}',
+    ],
+    symptomQuestion:
+      'Pourquoi `showTimeoutToast()` ne s’exécute-t-il jamais quand les 3 secondes expirent ?',
+    symptomOptions: [
+      'AbortSignal.timeout() rejette avec `err.name === "TimeoutError"` (et `err.name === "AbortError"` sort à la ligne 5).',
+      'AbortSignal.timeout(3000) attend 3000 secondes et non 3 secondes.',
+      'catch (err) ne capte pas les DOMException.',
+      'render() intercepte l’erreur avant le catch.',
+    ],
+    correctSymptomIndex: 0,
+    buggyLineIndex: 5,
+    fixOptions: [
+      '  if (err.name === "TimeoutError") showTimeoutToast();',
+      '  if (err.status === 408) showTimeoutToast();',
+      '  if (err.message === "timeout") showTimeoutToast();',
+      '  if (err.code === 0) showTimeoutToast();',
+    ],
+    correctFixIndex: 0,
+    coachTip:
+      'Distinguez les deux DOMException : `controller.abort()` lève `"AbortError"`, tandis que `AbortSignal.timeout(ms)` lève `"TimeoutError"`.',
+    xp: 50,
+  },
+  {
+    id: 'dbg-22-shallow-copy-mutation',
+    number: 22,
+    title: 'Copie superficielle {...obj} mutant un sous-objet',
+    category: 'Objets · Immutabilité',
+    context:
+      'Lors d’une mise à jour optimiste, on sauvegarde `prev = { ...state }` avant de modifier `state.user.role = "admin"`. En cas de rollback, `prev.user.role` vaut aussi `"admin"` !',
+    codeLines: [
+      'const state = { user: { name: "Lina", role: "user" } };',
+      'const prev = { ...state };',
+      'state.user.role = "admin";',
+      '// En catch(), state = prev garde role: "admin" !',
+      'console.log(prev.user.role);',
+    ],
+    symptomQuestion:
+      'Que affiche `console.log(prev.user.role)` et pourquoi le rollback échoue-t-il ?',
+    symptomOptions: [
+      '"user", car le spread clone tous les niveaux.',
+      '"admin", car `{ ...state }` ne copie que le 1er niveau : `prev.user` et `state.user` pointent vers le même objet.',
+      'undefined, car user est supprimé.',
+      'TypeError: Cannot assign to read only property.',
+    ],
+    correctSymptomIndex: 1,
+    buggyLineIndex: 1,
+    fixOptions: [
+      'const prev = structuredClone(state);',
+      'const prev = Object.assign({}, state);',
+      'const prev = state;',
+      'const prev = [...Object.entries(state)];',
+    ],
+    correctFixIndex: 0,
+    coachTip:
+      '`{ ...obj }` et `Object.assign({}, obj)` sont des copies superficielles (*shallow*). Pour un rollback fiable d’objets imbriqués, utilisez `structuredClone(state)`.',
+    xp: 45,
+  },
+  {
+    id: 'dbg-23-foreach-async',
+    number: 23,
+    title: 'forEach(async ...) n’attend pas les fetch séquentiels',
+    category: 'Boucles · Async',
+    context:
+      'On veut envoyer 5 requêtes l’une après l’autre, puis afficher "Terminé" quand les 5 ont répondu. Mais "Terminé" s’affiche avant même la 1re réponse.',
+    codeLines: [
+      'async function syncAll(ids) {',
+      '  ids.forEach(async (id) => {',
+      '    await fetch(`/api/sync/${id}`, { method: "POST" });',
+      '  });',
+      '  statusEl.textContent = "Terminé";',
+      '}',
+    ],
+    symptomQuestion:
+      'Pourquoi `statusEl.textContent = "Terminé"` s’exécute-t-il avant les requêtes POST ?',
+    symptomOptions: [
+      'fetch() en POST est synchrone.',
+      'Array.prototype.forEach ignore les Promises retournées par son callback async et n’attend jamais aucun `await`.',
+      'await ne fonctionne que dans une boucle while.',
+      'ids.forEach trie les éléments avant de boucler.',
+    ],
+    correctSymptomIndex: 1,
+    buggyLineIndex: 1,
+    fixOptions: [
+      '  for (const id of ids) {',
+      '  ids.map(async (id) => {',
+      '  for (const id in ids) {',
+      '  ids.every(async (id) => {',
+    ],
+    correctFixIndex: 0,
+    coachTip:
+      'N’utilisez jamais `forEach(async ...)` quand vous devez attendre la fin des opérations : utilisez `for (const item of items)` pour du séquentiel ou `await Promise.all(items.map(...))` pour du parallèle.',
+    xp: 50,
+  },
+  {
+    id: 'dbg-24-jwt-localstorage',
+    number: 24,
+    title: 'Refresh token JWT exposé dans localStorage',
+    category: 'Sécurité · JWT & XSS',
+    context:
+      'Lors du login, le client sauvegarde le `refreshToken` dans `localStorage`. Lors d’un audit sécurité, l’équipe signale un risque critique de vol de session.',
+    codeLines: [
+      'async function login(email, password) {',
+      '  const res = await fetch("/api/login", { method: "POST", body: JSON.stringify({ email, password }) });',
+      '  const { accessToken, refreshToken } = await res.json();',
+      '  localStorage.setItem("refreshToken", refreshToken);',
+      '  return accessToken;',
+      '}',
+    ],
+    symptomQuestion:
+      'Pourquoi stocker un `refreshToken` longue durée dans `localStorage` est-il une faille majeure ?',
+    symptomOptions: [
+      'localStorage expire au bout de 5 minutes.',
+      'Tout script tiers ou faille XSS sur la page peut lire `localStorage` ; il doit être stocké dans un cookie `HttpOnly; Secure; SameSite` côté serveur.',
+      'localStorage ne supporte pas les chaînes JWT contenant des points.',
+      'fetch() envoie automatiquement localStorage dans chaque requête.',
+    ],
+    correctSymptomIndex: 1,
+    buggyLineIndex: 3,
+    fixOptions: [
+      '  // Cookie HttpOnly posé par le serveur + credentials: "include" (accessToken en RAM uniquement)',
+      '  sessionStorage.setItem("refreshToken", refreshToken);',
+      '  document.cookie = `refresh=${refreshToken}`;',
+      '  window.name = refreshToken;',
+    ],
+    correctFixIndex: 0,
+    coachTip:
+      'Un cookie `HttpOnly` est inaccessible à JavaScript (`document.cookie` / XSS). Le frontend garde seulement l’`accessToken` court terme en mémoire RAM et envoie `credentials: "include"` vers `/auth/refresh`.',
+    xp: 55,
+  },
+  {
+    id: 'dbg-25-jwt-concurrent-refresh',
+    number: 25,
+    title: 'Refresh JWT lancé en double par des requêtes parallèles',
+    category: 'Sécurité · JWT Concurrency',
+    context:
+      'Au chargement du dashboard, 3 requêtes reçoivent `401` en même temps. La 1re réussit le refresh, mais les 2 suivantes échouent avec `401 Refresh Token Reuse Detected`.',
+    codeLines: [
+      'let refreshPromise = null;',
+      'async function getFreshToken() {',
+      '  // Oublie de réutiliser la Promise de refresh déjà en vol',
+      '  refreshPromise = fetch("/api/auth/refresh", { method: "POST", credentials: "include" }).then(r => r.json());',
+      '  const data = await refreshPromise;',
+      '  refreshPromise = null;',
+      '  return data.accessToken;',
+      '}',
+    ],
+    symptomQuestion:
+      'Pourquoi 3 appels simultanés à `getFreshToken()` cassent-ils la rotation du refresh token ?',
+    symptomOptions: [
+      'credentials: "include" ne marche pas en parallèle.',
+      'Trois POST `/auth/refresh` partent en même temps ; le 1er invalide l’ancien cookie rotatif et fait rejeter les 2 autres.',
+      'refreshPromise = null provoque une fuite mémoire.',
+      'await refreshPromise retourne undefined.',
+    ],
+    correctSymptomIndex: 1,
+    buggyLineIndex: 2,
+    fixOptions: [
+      '  if (!refreshPromise) {',
+      '  refreshPromise = null;',
+      '  await Promise.race([refreshPromise]);',
+      '  if (refreshPromise) return null;',
+    ],
+    correctFixIndex: 0,
+    coachTip:
+      'En dédupliquant `/auth/refresh` avec `if (!refreshPromise) refreshPromise = ...finally(() => refreshPromise = null)`, toutes les requêtes 401 concurrentes attendent le même nouveau JWT.',
+    xp: 55,
+  },
+  {
+    id: 'dbg-26-revoke-before-click',
+    number: 26,
+    title: 'URL.revokeObjectURL() appelé avant l’ouverture du Blob',
+    category: 'Fetch · Blob & Fichiers',
+    context:
+      'On génère un lien `<a>` pour que l’utilisateur télécharge un PDF récupéré via `res.blob()`. Quand l’utilisateur clique, le navigateur affiche "Fichier introuvable".',
+    codeLines: [
+      'async function preparePdfLink(linkEl) {',
+      '  const res = await fetch("/api/report.pdf");',
+      '  const blob = await res.blob();',
+      '  const url = URL.createObjectURL(blob);',
+      '  linkEl.href = url;',
+      '  URL.revokeObjectURL(url);',
+      '}',
+    ],
+    symptomQuestion:
+      'Pourquoi le lien `linkEl` échoue-t-il lorsque l’utilisateur clique dessus 2 secondes plus tard ?',
+    symptomOptions: [
+      'res.blob() ne supporte pas les PDF.',
+      '`URL.revokeObjectURL(url)` détruit immédiatement la référence mémoire avant même que l’utilisateur n’ait cliqué sur `linkEl`.',
+      'linkEl.href doit recevoir le blob directement sans createObjectURL.',
+      'fetch() supprime le fichier après 1 seconde.',
+    ],
+    correctSymptomIndex: 1,
+    buggyLineIndex: 5,
+    fixOptions: [
+      '  linkEl.addEventListener("click", () => setTimeout(() => URL.revokeObjectURL(url), 1000), { once: true });',
+      '  URL.revokeObjectURL(blob);',
+      '  linkEl.download = url;',
+      '  delete linkEl.href;',
+    ],
+    correctFixIndex: 0,
+    coachTip:
+      'Si le téléchargement est déclenché par un clic différé de l’utilisateur, ne révoquez l’ObjectURL qu’après le clic (ou lors du remplacement du lien), jamais immédiatement après `linkEl.href = url`.',
+    xp: 50,
+  },
+  {
+    id: 'dbg-27-keepalive-64kb',
+    number: 27,
+    title: 'keepalive: true rejeté silencieusement (> 64 Ko)',
+    category: 'Fetch · keepalive',
+    context:
+      'À la fermeture de l’onglet, le client envoie tout l’historique de session (120 Ko) avec `keepalive: true`. Aucune requête n’arrive jamais au serveur.',
+    codeLines: [
+      'document.addEventListener("visibilitychange", () => {',
+      '  if (document.visibilityState !== "hidden") return;',
+      '  const payload = JSON.stringify({ logs: hugeSessionLogs120Kb });',
+      '  fetch("/api/telemetry", { method: "POST", body: payload, keepalive: true });',
+      '});',
+    ],
+    symptomQuestion:
+      'Pourquoi `fetch(..., { keepalive: true })` échoue-t-il quand `payload` dépasse 64 Ko ?',
+    symptomOptions: [
+      'keepalive: true n’accepte que la méthode GET.',
+      'La spécification Fetch limite strictement le corps total des requêtes `keepalive` en vol à 64 KiB (65 536 octets) et rejette au-delà.',
+      'visibilitychange bloque JSON.stringify().',
+      'keepalive est réservé aux Service Workers.',
+    ],
+    correctSymptomIndex: 1,
+    buggyLineIndex: 3,
+    fixOptions: [
+      '  if (payload.length <= 60_000) fetch("/api/telemetry", { method: "POST", body: payload, keepalive: true });',
+      '  fetch("/api/telemetry", { method: "POST", body: payload, keepalive: false });',
+      '  fetch("/api/telemetry", { method: "PUT", body: payload, duplex: "half" });',
+      '  fetch("/api/telemetry", { method: "POST", body: payload, priority: "low" });',
+    ],
+    correctFixIndex: 0,
+    coachTip:
+      'Les requêtes `keepalive: true` survivent à la fermeture de page mais sont plafonnées à **64 KiB** par le navigateur. Tronquez ou découpez toujours le lot sous ~60 Ko avant l’envoi.',
+    xp: 50,
+  },
+  {
+    id: 'dbg-28-cursor-loop',
+    number: 28,
+    title: 'Boucle curseur infinie sur pagination API',
+    category: 'Boucles · Pagination Curseur',
+    context:
+      'On veut aspirer toutes les pages d’un endpoint paginé par curseur (`nextCursor`). Le navigateur gèle en boucle infinie sur la page 1.',
+    codeLines: [
+      'async function fetchAllCursor() {',
+      '  let cursor = "";',
+      '  const items = [];',
+      '  while (cursor !== null) {',
+      '    const res = await fetch(`/api/events?cursor=${cursor}`).then(r => r.json());',
+      '    items.push(...res.data);',
+      '    // Oubli de mettre à jour cursor avec res.nextCursor',
+      '  }',
+      '  return items;',
+      '}',
+    ],
+    symptomQuestion:
+      'Quel bug critique provoque l’oubli de mise à jour de `cursor` dans cette boucle `while` ?',
+    symptomOptions: [
+      'cursor !== null vaut false dès la 1re itération.',
+      '`cursor` reste `""` éternellement : la condition `while (cursor !== null)` ne s’arrête jamais et boucle à l’infini sur la page 1.',
+      'items.push(...res.data) vide le tableau.',
+      'while ne supporte pas await.',
+    ],
+    correctSymptomIndex: 1,
+    buggyLineIndex: 6,
+    fixOptions: [
+      '    cursor = res.nextCursor ?? null;',
+      '    cursor++;',
+      '    if (items.length === 0) continue;',
+      '    break;',
+    ],
+    correctFixIndex: 0,
+    coachTip:
+      'Dans une pagination par curseur (`while (cursor !== null)`), mettez toujours à jour `cursor = res.nextCursor ?? null` (et prévoyez un garde-fou de sécurité maxPages).',
+    xp: 45,
+  },
+  {
+    id: 'dbg-29-mock-missing-ok',
+    number: 29,
+    title: 'Mock unitaire fetch oubliant la propriété ok: true',
+    category: 'Tests · Mock API',
+    context:
+      'On teste `getProfile()` avec `vi.spyOn(globalThis, "fetch")`. Le test doit passer pour un succès, mais il rejette avec `Error("HTTP undefined")`.',
+    codeLines: [
+      'it("charge le profil", async () => {',
+      '  vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({',
+      '    json: async () => ({ name: "Sam" })',
+      '  });',
+      '  const p = await getProfile();',
+      '  expect(p.name).toBe("Sam");',
+      '});',
+    ],
+    symptomQuestion:
+      'Pourquoi `getProfile()` (qui vérifie `if (!res.ok) throw new Error("HTTP " + res.status)`) échoue-t-il dans ce test ?',
+    symptomOptions: [
+      'vi.spyOn ne fonctionne pas sur globalThis.',
+      'Le faux objet Response mocké ne définit pas `ok: true` ni `status: 200`, donc `!res.ok` est vrai (`!undefined === true`).',
+      'json doit être synchrone et non async.',
+      'expect().toBe() ne marche pas sur une chaîne.',
+    ],
+    correctSymptomIndex: 1,
+    buggyLineIndex: 2,
+    fixOptions: [
+      '    ok: true, status: 200, json: async () => ({ name: "Sam" })',
+      '    redirected: false, json: async () => ({ name: "Sam" })',
+      '    bodyUsed: false, json: async () => ({ name: "Sam" })',
+      '    headers: {}, json: async () => ({ name: "Sam" })',
+    ],
+    correctFixIndex: 0,
+    coachTip:
+      'Lorsque vous mockez `fetch` manuellement, incluez au minimum `ok`, `status` et la méthode consommée (`json`/`text`), ou utilisez `new Response(JSON.stringify(...), { status: 200 })`.',
+    xp: 45,
+  },
+  {
+    id: 'dbg-30-body-not-stringified',
+    number: 30,
+    title: 'Objet JS passé brut à body sans JSON.stringify()',
+    category: 'Fetch · Sérialisation',
+    context:
+      'On envoie un formulaire en POST JSON. Le serveur répond `400 Unexpected token o in JSON at position 1`.',
+    codeLines: [
+      'async function createOrder(order) {',
+      '  const res = await fetch("/api/orders", {',
+      '    method: "POST",',
+      '    headers: { "Content-Type": "application/json" },',
+      '    body: order',
+      '  });',
+      '  return res.json();',
+      '}',
+    ],
+    symptomQuestion:
+      'Que reçoit exactement le serveur quand `body` reçoit directement l’objet JS `order` ?',
+    symptomOptions: [
+      'fetch() sérialise automatiquement les objets en JSON.',
+      'fetch() convertit l’objet en string via `.toString()` et envoie littéralement `"[object Object]"` !',
+      'fetch() lève SyntaxError côté navigateur avant l’envoi.',
+      'Content-Type convertit order en FormData.',
+    ],
+    correctSymptomIndex: 1,
+    buggyLineIndex: 4,
+    fixOptions: [
+      '    body: JSON.stringify(order)',
+      '    body: JSON.parse(order)',
+      '    body: Object.entries(order)',
+      '    body: structuredClone(order)',
+    ],
+    correctFixIndex: 0,
+    coachTip:
+      '`fetch()` n’appelle jamais `JSON.stringify` automatiquement. Passez toujours une chaîne via `JSON.stringify(order)` dès que `Content-Type` est `application/json`.',
+    xp: 40,
+  },
+  {
+    id: 'dbg-31-cors-wildcard-credentials',
+    number: 31,
+    title: 'CORS bloqué : credentials: include + Origin *',
+    category: 'Sécurité · CORS',
+    context:
+      'L’API renvoie `Access-Control-Allow-Origin: *` et le client envoie `credentials: "include"` pour transmettre les cookies de session. Le navigateur bloque toute la réponse.',
+    codeLines: [
+      '// Côté serveur : Access-Control-Allow-Origin: *',
+      'const res = await fetch("https://api.autre-domaine.com/me", {',
+      '  mode: "cors",',
+      '  credentials: "include"',
+      '});',
+    ],
+    symptomQuestion:
+      'Pourquoi le navigateur rejette-t-il cette requête CORS avec un TypeError ?',
+    symptomOptions: [
+      'mode: "cors" est interdit avec HTTPS.',
+      'La spec CORS interdit le wildcard `*` lorsque `credentials: "include"` est actif : le serveur doit renvoyer une origine exacte + `Access-Control-Allow-Credentials: true`.',
+      'credentials: "include" ne fonctionne qu’en POST.',
+      'Il faut ajouter Content-Type: text/plain.',
+    ],
+    correctSymptomIndex: 1,
+    buggyLineIndex: 0,
+    fixOptions: [
+      '// Serveur : Access-Control-Allow-Origin: https://mon-app.com + Access-Control-Allow-Credentials: true',
+      '// Serveur : Access-Control-Allow-Origin: * + mode: no-cors',
+      '// Client : credentials: "omit" pour envoyer les cookies',
+      '// Serveur : Access-Control-Allow-Methods: *',
+    ],
+    correctFixIndex: 0,
+    coachTip:
+      'Avec `credentials: "include"`, `Access-Control-Allow-Origin: *` est strictement interdit par tous les navigateurs. Le serveur doit lister l’origine exacte et `Access-Control-Allow-Credentials: true`.',
+    xp: 55,
+  },
+  {
+    id: 'dbg-32-stream-missing-duplex',
+    number: 32,
+    title: 'Upload ReadableStream sans duplex: "half"',
+    category: 'Fetch · Request Streaming',
+    context:
+      'On passe un `ReadableStream` en `body` d’une requête `POST` pour streamer des données vers l’API. Le navigateur lève immédiatement un `TypeError` avant même le réseau.',
+    codeLines: [
+      'async function postStream(stream) {',
+      '  const res = await fetch("/api/ingest", {',
+      '    method: "POST",',
+      '    body: stream',
+      '  });',
+      '  return res.ok;',
+      '}',
+    ],
+    symptomQuestion:
+      'Quelle erreur lève `fetch()` lorsque `body` est un `ReadableStream` sans `duplex` ?',
+    symptomOptions: [
+      'TypeError: Failed to execute fetch: The `duplex` member must be specified for a request with a streaming body.',
+      'AbortError: Stream not readable.',
+      'HTTP 415 Unsupported Media Type.',
+      'SyntaxError: Unexpected stream.',
+    ],
+    correctSymptomIndex: 0,
+    buggyLineIndex: 3,
+    fixOptions: [
+      '    body: stream, duplex: "half"',
+      '    body: stream, mode: "same-origin"',
+      '    body: JSON.stringify(stream)',
+      '    body: stream, keepalive: true',
+    ],
+    correctFixIndex: 0,
+    coachTip:
+      'Pour streamer un `ReadableStream` dans le corps d’une requête Fetch, l’option `duplex: "half"` est obligatoire dans `RequestInit`.',
+    xp: 50,
+  },
+];

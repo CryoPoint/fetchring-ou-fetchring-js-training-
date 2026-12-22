@@ -1,0 +1,607 @@
+import { DebugChallenge } from '../types/training';
+import { DEBUG_CHALLENGES_EXTRA } from './debugChallengesExtra';
+
+const BASE_DEBUG_CHALLENGES: DebugChallenge[] = [
+  {
+    id: 'dbg-01-debounce',
+    number: 1,
+    title: 'Debounce sans annulation du timer',
+    category: 'Optimisation · Debounce',
+    context:
+      'Un champ de recherche envoie une requête API à chaque frappe utilisateur. On veut attendre 300 ms d’inactivité avant de lancer `fn(...args)`.',
+    codeLines: [
+      'function debounce(fn, delay = 300) {',
+      '  let timerId;',
+      '  return (...args) => {',
+      '    // Timer précédent jamais annulé',
+      '    timerId = setTimeout(() => fn(...args), delay);',
+      '  };',
+      '}',
+    ],
+    symptomQuestion:
+      'Si l’utilisateur tape 5 lettres rapidement ("fetch"), quel retour/comportement produit ce code ?',
+    symptomOptions: [
+      'fn est appelée 5 fois avec 300 ms de décalage au lieu d’une seule fois à la fin.',
+      'Le code lève ReferenceError: timerId is not defined.',
+      'fn s’exécute immédiatement de façon synchrone sans attendre 300 ms.',
+      'Aucune requête ne part jamais car clearTimeout bloque le callback.',
+    ],
+    correctSymptomIndex: 0,
+    buggyLineIndex: 3,
+    fixOptions: [
+      '    clearTimeout(timerId);',
+      '    clearInterval(timerId);',
+      '    if (timerId) return;',
+      '    delay = 0;',
+    ],
+    correctFixIndex: 0,
+    coachTip:
+      'Un vrai debounce annule toujours le timer en attente (`clearTimeout(timerId)`) avant d’en programmer un nouveau. Sinon toutes les frappes finissent par déclencher un `fetch` 300 ms plus tard.',
+    xp: 45,
+  },
+  {
+    id: 'dbg-02-res-ok',
+    number: 2,
+    title: 'Erreur HTTP 404 silencieuse',
+    category: 'Fetch · Validation HTTP',
+    context:
+      'Cette fonction charge le profil utilisateur. En production, l’API renvoie parfois un statut 404 ou 500 avec une page HTML d’erreur.',
+    codeLines: [
+      'async function fetchUser(id) {',
+      '  const res = await fetch(`/api/users/${id}`);',
+      '  // Aucune vérification du statut HTTP',
+      '  const data = await res.json();',
+      '  return data;',
+      '}',
+    ],
+    symptomQuestion:
+      'Que se passe-t-il lorsque le serveur répond HTTP 404 Not Found avec un corps texte ou HTML ?',
+    symptomOptions: [
+      'fetch() rejette immédiatement avec HttpError 404 avant la ligne 4.',
+      'fetch() résout quand même, puis res.json() plante avec SyntaxError au lieu de signaler HTTP 404.',
+      'res.json() renvoie automatiquement null sans lever d’erreur.',
+      'Le navigateur réessaie automatiquement 3 fois la requête.',
+    ],
+    correctSymptomIndex: 1,
+    buggyLineIndex: 2,
+    fixOptions: [
+      '  if (!res.ok) throw new Error(`HTTP ${res.status}`);',
+      '  if (res.status === 200) throw new Error("Erreur");',
+      '  if (!res.bodyUsed) return null;',
+      '  await res.text();',
+    ],
+    correctFixIndex: 0,
+    coachTip:
+      'Règle d’or de `fetch()` : une réponse 404 ou 500 est considérée comme une Promise résolue (seule une panne réseau rejette). Il faut toujours contrôler `if (!res.ok)` avant de parser le JSON.',
+    xp: 45,
+  },
+  {
+    id: 'dbg-03-abort-reuse',
+    number: 3,
+    title: 'AbortController réutilisé après annulation',
+    category: 'Annulation · AbortController',
+    context:
+      'Lors d’une nouvelle recherche, on annule la requête précédente puis on lance la nouvelle avec `controller.signal`.',
+    codeLines: [
+      'const controller = new AbortController();',
+      'async function search(query) {',
+      '  controller.abort();',
+      '  const res = await fetch(`/api/search?q=${encodeURIComponent(query)}`, {',
+      '    signal: controller.signal',
+      '  });',
+      '  return res.json();',
+      '}',
+    ],
+    symptomQuestion:
+      'Quel bug critique se produit dès le tout premier appel à `search("js")` ?',
+    symptomOptions: [
+      'La requête part normalement mais ne peut jamais être annulée ensuite.',
+      'fetch() échoue immédiatement avec AbortError avant même de contacter le serveur.',
+      'encodeURIComponent bloque la requête et renvoie une URL vide.',
+      'Le serveur reçoit deux requêtes identiques en parallèle.',
+    ],
+    correctSymptomIndex: 1,
+    buggyLineIndex: 0,
+    fixOptions: [
+      'let controller = null; // recréer new AbortController() à chaque appel',
+      'const controller = AbortSignal.timeout(5000);',
+      'const controller = new AbortSignal();',
+      'let controller = Promise.resolve();',
+    ],
+    correctFixIndex: 0,
+    coachTip:
+      'Un `AbortController` est à usage unique : une fois `abort()` appelé, son `signal.aborted` reste `true` pour toujours. Il faut annuler l’ancien puis instancier un `new AbortController()` pour la nouvelle requête.',
+    xp: 50,
+  },
+  {
+    id: 'dbg-04-abort-error-ui',
+    number: 4,
+    title: 'Fausse alerte rouge sur AbortError',
+    category: 'Annulation · UX & Erreurs',
+    context:
+      'Quand l’utilisateur tape vite, l’ancienne requête est volontairement annulée. Pourtant un bandeau rouge "Erreur réseau" clignote à l’écran.',
+    codeLines: [
+      'try {',
+      '  const res = await fetch(url, { signal: controller.signal });',
+      '  if (!res.ok) throw new Error(`HTTP ${res.status}`);',
+      '  renderResults(await res.json());',
+      '} catch (err) {',
+      '  // Toutes les erreurs affichent le message rouge',
+      '  showErrorBanner("Impossible de charger les résultats");',
+      '}',
+    ],
+    symptomQuestion:
+      'Pourquoi le bandeau d’erreur rouge apparaît-il à chaque frappe rapide alors que le réseau fonctionne ?',
+    symptomOptions: [
+      'Parce que controller.abort() rejette la Promise avec un DOMException de nom "AbortError", attrapé par le catch.',
+      'Parce que renderResults() lève une TypeError quand le tableau est vide.',
+      'Parce que fetch() renvoie HTTP 499 dans le navigateur.',
+      'Parce que try/catch ne fonctionne pas avec async/await.',
+    ],
+    correctSymptomIndex: 0,
+    buggyLineIndex: 5,
+    fixOptions: [
+      '  if (err.name === "AbortError") return;',
+      '  if (err.status === 200) return;',
+      '  if (!err.ok) return;',
+      '  console.clear();',
+    ],
+    correctFixIndex: 0,
+    coachTip:
+      'Une annulation volontaire via `AbortController.abort()` est un flux normal, pas une panne utilisateur. Filtrez toujours `if (err.name === "AbortError") return;` en tête du bloc `catch`.',
+    xp: 45,
+  },
+  {
+    id: 'dbg-05-formdata-header',
+    number: 5,
+    title: 'En-tête Content-Type cassant FormData',
+    category: 'Fetch · Upload Multipart',
+    context:
+      'L’utilisateur téléverse un avatar via un `<input type="file">`. Le backend renvoie systématiquement `400 Bad Request: Missing multipart boundary`.',
+    codeLines: [
+      'const formData = new FormData();',
+      'formData.append("avatar", fileInput.files[0]);',
+      'const res = await fetch("/api/profile/avatar", {',
+      '  method: "POST",',
+      '  headers: { "Content-Type": "multipart/form-data" },',
+      '  body: formData',
+      '});',
+    ],
+    symptomQuestion:
+      'Pourquoi le serveur rejette-t-il l’upload avec "Missing multipart boundary" ?',
+    symptomOptions: [
+      'FormData ne supporte pas la méthode POST, il faut utiliser PUT.',
+      'Fixer manuellement "Content-Type": "multipart/form-data" supprime le `; boundary=...` généré automatiquement par le navigateur.',
+      'fileInput.files[0] doit d’abord être converti avec JSON.stringify().',
+      'L’en-tête Accept: application/json est obligatoire pour envoyer un fichier.',
+    ],
+    correctSymptomIndex: 1,
+    buggyLineIndex: 4,
+    fixOptions: [
+      '  // Laisser le navigateur définir Content-Type + boundary automatiquement',
+      '  headers: { "Content-Type": "application/json" },',
+      '  headers: { "Content-Type": "text/plain" },',
+      '  body: JSON.stringify(formData),',
+    ],
+    correctFixIndex: 0,
+    coachTip:
+      'Quand `body` est une instance de `FormData`, ne définissez jamais `Content-Type` manuellement : le navigateur injecte `multipart/form-data; boundary=----WebKit...` indispensable au serveur.',
+    xp: 50,
+  },
+  {
+    id: 'dbg-06-204-json',
+    number: 6,
+    title: 'Crash res.json() sur HTTP 204 No Content',
+    category: 'HTTP · Codes 2xx',
+    context:
+      'La suppression DELETE réussit côté serveur (statut 204 No Content, corps vide), mais le frontend affiche une erreur après la suppression.',
+    codeLines: [
+      'async function deleteTask(id) {',
+      '  const res = await fetch(`/api/tasks/${id}`, { method: "DELETE" });',
+      '  if (!res.ok) throw new Error(`HTTP ${res.status}`);',
+      '  // Suppose que toute réponse 2xx contient du JSON',
+      '  return await res.json();',
+      '}',
+    ],
+    symptomQuestion:
+      'Quelle exception JavaScript est levée lorsque le serveur répond `204 No Content` ?',
+    symptomOptions: [
+      'TypeError: Failed to fetch',
+      'SyntaxError: Unexpected end of JSON input (car le body est vide)',
+      'RangeError: Invalid status code 204',
+      'AbortError: Response body is locked',
+    ],
+    correctSymptomIndex: 1,
+    buggyLineIndex: 4,
+    fixOptions: [
+      '  return res.status === 204 ? null : await res.json();',
+      '  return await res.blob();',
+      '  return JSON.stringify(res);',
+      '  return res.ok ? true : await res.json();',
+    ],
+    correctFixIndex: 0,
+    coachTip:
+      '`204 No Content` a `res.ok === true` mais aucun octet dans le corps. Appeler `res.json()` sur un flux vide lève une `SyntaxError`. Vérifiez `res.status === 204` avant de parser.',
+    xp: 45,
+  },
+  {
+    id: 'dbg-07-sort-mutation',
+    number: 7,
+    title: 'Tri destructif sur le state original',
+    category: 'Tableaux · Immutabilité',
+    context:
+      'L’utilisateur choisit le tri "A - Z", puis revient à "Ordre initial" — mais l’ordre initial d’origine est définitivement perdu.',
+    codeLines: [
+      'function getVisibleItems(items, query, sortMode) {',
+      '  const filtered = items.filter((item) => item.name.includes(query));',
+      '  if (sortMode === "az") {',
+      '    return items.sort((a, b) => a.name.localeCompare(b.name));',
+      '  }',
+      '  return filtered;',
+      '}',
+    ],
+    symptomQuestion:
+      'Quels deux bugs provoque la ligne 4 dans cette fonction de filtrage/tri ?',
+    symptomOptions: [
+      'localeCompare renvoie une chaîne au lieu d’un booléen.',
+      'items.sort() ignore le filtre `filtered` et mute le tableau original `items` sur place.',
+      'filter() modifie items en mémoire et supprime les éléments non correspondants.',
+      'sortMode === "az" n’est jamais évalué en JavaScript.',
+    ],
+    correctSymptomIndex: 1,
+    buggyLineIndex: 3,
+    fixOptions: [
+      '    return [...filtered].sort((a, b) => a.name.localeCompare(b.name));',
+      '    return items.reverse();',
+      '    return filtered.splice(0).sort();',
+      '    return Object.assign([], items).sort();',
+    ],
+    correctFixIndex: 0,
+    coachTip:
+      '`Array.prototype.sort()` trie **sur place** (mutation). Copiez toujours le résultat filtré avec `[...filtered].sort(...)` ou utilisez `filtered.toSorted(...)` pour préserver le state d’origine.',
+    xp: 45,
+  },
+  {
+    id: 'dbg-08-retry-400',
+    number: 8,
+    title: 'Retry aveugle sur erreur 400 Bad Request',
+    category: 'Résilience · Retry & Backoff',
+    context:
+      'Ce wrapper relance les requêtes en échec jusqu’à 4 fois. Lorsqu’un formulaire contient un email invalide (HTTP 400), la page se fige 4 secondes.',
+    codeLines: [
+      'async function fetchWithRetry(url, retries = 3) {',
+      '  for (let i = 0; i <= retries; i++) {',
+      '    const res = await fetch(url);',
+      '    if (res.ok) return res.json();',
+      '    // Réessaie même sur 400/401/404 sans backoff exponentiel',
+      '    await new Promise((r) => setTimeout(r, 1000));',
+      '  }',
+      '  throw new Error("Échec après retries");',
+      '}',
+    ],
+    symptomQuestion:
+      'Quel problème cause cette boucle de retry sur une réponse client `400` ou `404` ?',
+    symptomOptions: [
+      'Elle gaspille du temps et du quota serveur en retentant des erreurs client définitives (4xx), sans attente exponentielle.',
+      'setTimeout empêche la boucle for d’incrémenter i.',
+      'Une erreur 400 se transforme automatiquement en 200 au 2e essai.',
+      'retries = 3 exécute la boucle exactement 1 seule fois.',
+    ],
+    correctSymptomIndex: 0,
+    buggyLineIndex: 4,
+    fixOptions: [
+      '    if (res.status >= 400 && res.status < 500 && res.status !== 429) throw new Error(`HTTP ${res.status}`);',
+      '    if (res.status === 500) break;',
+      '    if (res.ok) continue;',
+      '    await new Promise((r) => setTimeout(r, 0));',
+    ],
+    correctFixIndex: 0,
+    coachTip:
+      'On ne réessaie jamais une erreur client `4xx` (sauf `429 Too Many Requests` ou `408`) : le payload invalide échouera à chaque fois. Réservez les retries aux pannes réseau, `5xx` et `429` avec backoff exponentiel (`base * 2 ** i`).',
+    xp: 55,
+  },
+  {
+    id: 'dbg-09-infinite-scroll-lock',
+    number: 9,
+    title: 'Infinite Scroll sans verrou de chargement',
+    category: 'Optimisation · Infinite Scroll',
+    context:
+      'En arrivant en bas de page, l’utilisateur voit apparaître les articles de la page 2 en triple exemplaire.',
+    codeLines: [
+      'let page = 1;',
+      'let isLoading = false;',
+      'window.addEventListener("scroll", async () => {',
+      '  if (window.innerHeight + window.scrollY >= document.body.offsetHeight - 200) {',
+      '    // Verrou isLoading ignoré avant de lancer le fetch',
+      '    const items = await fetch(`/api/feed?page=${++page}`).then((r) => r.json());',
+      '    appendItems(items);',
+      '  }',
+      '});',
+    ],
+    symptomQuestion:
+      'Pourquoi la page 2 (et 3, 4) est-elle chargée plusieurs fois d’affilée sur un seul coup de molette ?',
+    symptomOptions: [
+      'scrollY renvoie un string au lieu d’un nombre.',
+      'L’événement scroll se déclenche des dizaines de fois par seconde et aucun verrou `isLoading` ne bloque les appels concurrents.',
+      '++page décrémente la variable page à chaque appel.',
+      'document.body.offsetHeight vaut toujours 0 dans un navigateur.',
+    ],
+    correctSymptomIndex: 1,
+    buggyLineIndex: 4,
+    fixOptions: [
+      '    if (isLoading) return; isLoading = true;',
+      '    page = 1;',
+      '    window.scrollTo(0, 0);',
+      '    if (!isLoading) return;',
+    ],
+    correctFixIndex: 0,
+    coachTip:
+      'Sans garde `if (isLoading) return; isLoading = true;` (puis `finally { isLoading = false; }`), chaque pixel scrollé près du bas déclenche un nouveau `fetch` avec un `++page` incrémenté en rafale.',
+    xp: 50,
+  },
+  {
+    id: 'dbg-10-jwt-403-loop',
+    number: 10,
+    title: 'Refresh JWT déclenché sur 403 Forbidden',
+    category: 'Sécurité · Auth & JWT',
+    context:
+      'Un utilisateur standard clique sur "/api/admin/stats" et reçoit 403. Au lieu d’afficher "Accès refusé", l’application boucle sur le refresh token.',
+    codeLines: [
+      'async function authFetch(url, options = {}) {',
+      '  let res = await fetch(url, { ...options, headers: { Authorization: `Bearer ${token}` } });',
+      '  if (res.status === 403) {',
+      '    token = await refreshAccessToken();',
+      '    res = await fetch(url, { ...options, headers: { Authorization: `Bearer ${token}` } });',
+      '  }',
+      '  return res;',
+      '}',
+    ],
+    symptomQuestion:
+      'Quelle erreur d’interprétation HTTP provoque ce refresh inutile sur `/api/admin/stats` ?',
+    symptomOptions: [
+      '403 signifie "droits insuffisants" (rôle interdit) : renouveler le token ne donnera jamais les droits admin ; seul 401 indique un token expiré.',
+      '403 signifie "Serveur surchargé", il faut attendre 30 secondes.',
+      'Authorization: Bearer ne fonctionne qu’avec les requêtes POST.',
+      'refreshAccessToken() supprime automatiquement les cookies.',
+    ],
+    correctSymptomIndex: 0,
+    buggyLineIndex: 2,
+    fixOptions: [
+      '  if (res.status === 401 && !options._retried) {',
+      '  if (res.status === 404) {',
+      '  if (res.ok) {',
+      '  if (res.status >= 500) {',
+    ],
+    correctFixIndex: 0,
+    coachTip:
+      'Distinguez bien `401 Unauthorized` (authentification manquante ou expirée → tenter 1 seul refresh avec drapeau `_retried`) de `403 Forbidden` (utilisateur reconnu mais sans permission → afficher "Accès refusé").',
+    xp: 55,
+  },
+  {
+    id: 'dbg-11-xss-innerhtml',
+    number: 11,
+    title: 'Faille XSS via innerHTML sur donnée API',
+    category: 'Sécurité · DOM & XSS',
+    context:
+      'On affiche les commentaires récupérés depuis une API publique. Un commentaire malveillant contient `<img src=x onerror="alert(1)">`.',
+    codeLines: [
+      'function renderComments(comments, listEl) {',
+      '  listEl.innerHTML = "";',
+      '  for (const c of comments) {',
+      '    const li = document.createElement("li");',
+      '    li.innerHTML = `<strong>${c.author}</strong>: ${c.body}`;',
+      '    listEl.append(li);',
+      '  }',
+      '}',
+    ],
+    symptomQuestion:
+      'Que se passe-t-il lorsque `c.body` contient une balise `<img onerror="...">` insérée via `innerHTML` ?',
+    symptomOptions: [
+      'Le navigateur échappe automatiquement le HTML et affiche le texte brut.',
+      'Le navigateur parse le HTML injecté et exécute le script malveillant (XSS stocké).',
+      'append(li) lance une SecurityError et bloque toute la page.',
+      'JSON.parse supprime toutes les balises HTML à la réception.',
+    ],
+    correctSymptomIndex: 1,
+    buggyLineIndex: 4,
+    fixOptions: [
+      '    li.textContent = `${c.author}: ${c.body}`;',
+      '    li.outerHTML = c.body;',
+      '    li.insertAdjacentHTML("beforeend", c.body);',
+      '    document.write(c.body);',
+    ],
+    correctFixIndex: 0,
+    coachTip:
+      'N’injectez jamais de chaînes provenant d’une API ou d’un formulaire avec `innerHTML`. Utilisez `textContent` (ou construisez des nœuds `createElement` + `textContent`) pour neutraliser toute injection XSS.',
+    xp: 45,
+  },
+  {
+    id: 'dbg-12-dedup-cleanup',
+    number: 12,
+    title: 'Déduplication bloquée après une erreur réseau',
+    category: 'Optimisation · Deduplication',
+    context:
+      'On met en cache les Promises en vol (`inFlight`) pour éviter les requêtes en double. Si le Wi-Fi coupe une fois, l’URL reste cassée même après reconnexion.',
+    codeLines: [
+      'const inFlight = new Map();',
+      'function fetchOnce(url) {',
+      '  if (inFlight.has(url)) return inFlight.get(url);',
+      '  const promise = fetch(url).then((r) => r.json());',
+      '  inFlight.set(url, promise);',
+      '  return promise;',
+      '}',
+    ],
+    symptomQuestion:
+      'Pourquoi tous les futurs appels à `fetchOnce(url)` renvoient-ils éternellement l’ancienne erreur ?',
+    symptomOptions: [
+      'Map.has() ne fonctionne pas avec des URL contenant des query params.',
+      'La Promise rejetée n’est jamais supprimée de `inFlight` via `.finally()`, donc `inFlight.get(url)` rejoue le même rejet.',
+      'fetch(url) met en cache les erreurs réseau dans le Service Worker.',
+      'return promise doit être précédé de await.',
+    ],
+    correctSymptomIndex: 1,
+    buggyLineIndex: 3,
+    fixOptions: [
+      '  const promise = fetch(url).then((r) => r.json()).finally(() => inFlight.delete(url));',
+      '  const promise = fetch(url).then((r) => r.json()).catch(() => null);',
+      '  const promise = Promise.resolve(url);',
+      '  const promise = fetch(url, { cache: "no-store" });',
+    ],
+    correctFixIndex: 0,
+    coachTip:
+      'Le cache de déduplication `inFlight` ne doit vivre que pendant la durée de la requête. Ajoutez toujours `.finally(() => inFlight.delete(url))` pour libérer l’entrée que la requête réussisse ou échoue.',
+    xp: 55,
+  },
+  {
+    id: 'dbg-13-etag-304',
+    number: 13,
+    title: 'ETag 304 traité comme une erreur HTTP',
+    category: 'Cache · Conditional Fetch',
+    context:
+      'Le client envoie `If-None-Match` avec le dernier `ETag`. Quand les données n’ont pas changé, le serveur répond `304 Not Modified`, mais le client plante.',
+    codeLines: [
+      'const res = await fetch(url, { headers: { "If-None-Match": cachedEtag } });',
+      'if (!res.ok) throw new Error(`HTTP ${res.status}`);',
+      'if (res.status === 304) return cachedData;',
+      'const fresh = await res.json();',
+      'return fresh;',
+    ],
+    symptomQuestion:
+      'Pourquoi la ligne 3 (`res.status === 304`) n’est-elle jamais atteinte ?',
+    symptomOptions: [
+      'Le statut 304 n’est pas dans la plage 200-299, donc `res.ok` vaut `false` et la ligne 2 lève une erreur avant la ligne 3.',
+      'fetch() convertit automatiquement les statuts 304 en 200.',
+      'If-None-Match est un en-tête interdit par CORS.',
+      'cachedEtag doit être envoyé dans l’URL et non dans les headers.',
+    ],
+    correctSymptomIndex: 0,
+    buggyLineIndex: 1,
+    fixOptions: [
+      'if (!res.ok && res.status !== 304) throw new Error(`HTTP ${res.status}`);',
+      'if (res.status === 304) throw new Error("Cache hit");',
+      'if (res.redirected) return cachedData;',
+      'if (res.ok) return cachedData;',
+    ],
+    correctFixIndex: 0,
+    coachTip:
+      '`res.ok` n’est `true` que pour les codes `200–299`. Comme `304 Not Modified` a `res.ok === false`, testez `if (res.status === 304)` avant `if (!res.ok)` ou excluez explicitement `304`.',
+    xp: 50,
+  },
+  {
+    id: 'dbg-14-promise-all',
+    number: 14,
+    title: 'Promise.all efface tout le dashboard si 1 widget échoue',
+    category: 'Asynchrone · Concurrence',
+    context:
+      'Un tableau de bord charge 3 APIs en parallèle (Météo, Tâches, Actus). Si l’API Actus tombe en panne, la Météo et les Tâches disparaissent aussi.',
+    codeLines: [
+      'async function loadDashboard() {',
+      '  const [weather, tasks, news] = await Promise.all([',
+      '    fetchJson("/api/weather"),',
+      '    fetchJson("/api/tasks"),',
+      '    fetchJson("/api/news")',
+      '  ]);',
+      '  renderWidgets(weather, tasks, news);',
+      '}',
+    ],
+    symptomQuestion:
+      'Quel comportement de `Promise.all()` provoque l’écran vide total dès qu’un seul appel rejette ?',
+    symptomOptions: [
+      'Promise.all exécute les appels séquentiellement et s’arrête au premier.',
+      'Promise.all est "fail-fast" : dès qu’une seule Promise rejette, toute l’agrégation rejette immédiatement et perd les autres résultats.',
+      'Promise.all annule les requêtes réseau via AbortController.',
+      'Promise.all ne retourne pas un tableau dans le bon ordre.',
+    ],
+    correctSymptomIndex: 1,
+    buggyLineIndex: 1,
+    fixOptions: [
+      '  const [weather, tasks, news] = await Promise.allSettled([',
+      '  const [weather, tasks, news] = await Promise.race([',
+      '  const [weather, tasks, news] = await Promise.any([',
+      '  const [weather, tasks, news] = await Promise.resolve([',
+    ],
+    correctFixIndex: 0,
+    coachTip:
+      'Utilisez `Promise.allSettled()` pour les tableaux de bord indépendants : chaque entrée renvoie `{ status: "fulfilled", value }` ou `{ status: "rejected", reason }`, permettant un affichage partiel résilient.',
+    xp: 50,
+  },
+  {
+    id: 'dbg-15-nullish-coalescing',
+    number: 15,
+    title: 'Opérateur || écrasant la valeur valide 0',
+    category: 'Fondamentaux · ?? vs ||',
+    context:
+      'On lit le paramètre `page` ou `retries` depuis la config. Quand l’utilisateur passe explicitement `retries: 0` (aucun retry), le code lance quand même 3 retries.',
+    codeLines: [
+      'function createClient(config = {}) {',
+      '  // 0 est falsy en JS : || bascule à tort sur 3',
+      '  const retries = config.retries || 3;',
+      '  return { retries };',
+      '}',
+    ],
+    symptomQuestion:
+      'Que retourne `createClient({ retries: 0 })` avec l’opérateur logique `||` ?',
+    symptomOptions: [
+      '{ retries: 0 } comme demandé.',
+      '{ retries: 3 } car 0 est falsy et déclenche la valeur de secours.',
+      '{ retries: undefined }.',
+      'TypeError: Cannot read properties of 0.',
+    ],
+    correctSymptomIndex: 1,
+    buggyLineIndex: 2,
+    fixOptions: [
+      '  const retries = config.retries ?? 3;',
+      '  const retries = config.retries && 3;',
+      '  const retries = Boolean(config.retries) || 3;',
+      '  const retries = config?.retries || 3;',
+    ],
+    correctFixIndex: 0,
+    coachTip:
+      'L’opérateur `||` remplace toutes les valeurs *falsy* (`0`, `""`, `false`, `null`, `undefined`). Utilisez le Nullish Coalescing `??` dès que `0` ou `false` sont des valeurs légitimes.',
+    xp: 40,
+  },
+  {
+    id: 'dbg-16-throttle-stuck',
+    number: 16,
+    title: 'Throttle bloqué définitivement après le 1er appel',
+    category: 'Optimisation · Throttle',
+    context:
+      'Ce throttle doit autoriser au maximum un appel toutes les `limit` ms lors du scroll. En pratique, le premier appel passe puis plus rien ne s’exécute jamais.',
+    codeLines: [
+      'function throttle(fn, limit = 250) {',
+      '  let waiting = false;',
+      '  return (...args) => {',
+      '    if (waiting) return;',
+      '    fn(...args);',
+      '    waiting = true;',
+      '    // Timer oublié : waiting reste bloqué à true',
+      '  };',
+      '}',
+    ],
+    symptomQuestion:
+      'Que se passe-t-il après le tout premier appel à la fonction throttlée ?',
+    symptomOptions: [
+      'fn s’exécute à chaque appel sans aucune limitation.',
+      'waiting reste égal à true à vie : tous les appels suivants sortent immédiatement sur `if (waiting) return;`.',
+      'waiting provoque une fuite mémoire au bout de 250 ms.',
+      'args perd ses éléments après le premier appel.',
+    ],
+    correctSymptomIndex: 1,
+    buggyLineIndex: 6,
+    fixOptions: [
+      '    setTimeout(() => { waiting = false; }, limit);',
+      '    clearTimeout(waiting);',
+      '    waiting = !waiting;',
+      '    setInterval(() => fn(...args), limit);',
+    ],
+    correctFixIndex: 0,
+    coachTip:
+      'Un throttle basé sur un verrou temporel doit réarmer le verrou (`waiting = false`) après `limit` millisecondes via `setTimeout`, sans quoi le premier déclenchement verrouille la fonction définitivement.',
+    xp: 45,
+  },
+];
+
+export const DEBUG_CHALLENGES: DebugChallenge[] = [
+  ...BASE_DEBUG_CHALLENGES,
+  ...DEBUG_CHALLENGES_EXTRA,
+];

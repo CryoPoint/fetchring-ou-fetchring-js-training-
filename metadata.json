@@ -1,0 +1,6 @@
+{
+  "name": "FetchRing",
+  "description": "Entraînement interactif façon camp de boxe pour maîtriser JavaScript asynchrone, Fetch API, AbortController, optimisation réseau et mini-projets API réels.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
